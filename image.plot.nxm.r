@@ -24,7 +24,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
                            width_pdf=7, height_pdf=7,
                            axis.args=NULL,
                            znames_method="text", znames_pos="topleft", znames_cex=1.25,
-                           legend.args=NULL, legend.line=3.5, legend.cex=0.85,
+                           legend.args=NULL, legend.line=3.5, legend.cex=1.25, # matches `cex.axis`'s own default -- 0.85 rendered the colorbar's zlab noticeably smaller than xlab/ylab
                            colorbar.cex=1.25,
                            family="sans", lwd=0.5, lwd.ticks=0.5,
                            verbose=F, ...) {
@@ -135,6 +135,29 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     if (verbose) message("--> n x m = ", n, " rows x ", m, " cols = ", nplots, " plots (nz = ", nz, ")")
     if (nplots < nz) {
         stop("n*m = ", nplots, " < nz = ", nz, ". re-run with proper n (nrow) or/and m (ncol)")
+    }
+
+    # keep text readable independent of the n x m panel grid -- see the longer note where `par(cex=
+    # cex_scale)` is applied (after `layout()`, below) for why this is scaled at all. `cex_scale` itself is
+    # computed here, *before* building `layout_widths`/`layout_heights`, so `cm_left`/`cm_right`/`cm_top`/
+    # `cm_bottom` (the fixed-cm margin band shared by every panel's tick labels *and* the 1 shared xlab/
+    # ylab title) can be scaled right along with it -- otherwise that band stays sized for the *unscaled*
+    # defaults while the tick labels/title drawn into it grow past cex_scale, and (R's `layout()` strictly
+    # clipping each region to what it was allocated) the axis titles -- drawn further out than the tick
+    # labels -- are the first to no longer fit at all, silently not appearing. Only when actively drawing
+    # onto an existing, already-open device (`plot_type`="active", the normal case when called from
+    # plot.r): a demo/standalone call that opens its own fixed-size device later already gets one sized
+    # for its own n x m, needing no extra scaling.
+    cex_scale <- 1
+    if (identical(plot_type, "active") && !is.null(grDevices::dev.list())) {
+        din <- grDevices::dev.size("in")
+        ref_in <- c(width_png, height_png)/res # this function's own single-image default size, what the cex/cm defaults were tuned for
+        cex_scale <- max(1, sqrt(min(din[1]/ref_in[1], din[2]/ref_in[2]))) # sqrt-dampened; never shrink below the tuning, only grow for bigger devices
+        cm_left <- cm_left*cex_scale; cm_right <- cm_right*cex_scale; cm_top <- cm_top*cex_scale; cm_bottom <- cm_bottom*cex_scale
+        # colorbar width/gap are also fixed-cm, same reasoning as cm_left/right/top/bottom above -- without
+        # this, the bar stayed pinned at its unscaled cm width while `cm_right` (the column it lives in)
+        # grew around it, so on a big device the bar rendered as a thin sliver lost in now-oversized margins
+        colorbar_width_cm <- colorbar_width_cm*cex_scale; colorbar_dist_cm <- colorbar_dist_cm*cex_scale
     }
 
     ## construct layout mat based on n x m; nrow x ncol
@@ -946,6 +969,13 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     if (verbose) message("run layout() ...")
     layout(layout_mat2, widths=layout_widths, heights=layout_heights)
     #layout.show(n=max(layout_mat2))
+
+    # `layout()` itself just reset `par("cex")` (confirmed: it auto-shrinks it based on the number of
+    # panels, e.g. cex=3 becomes cex=0.83 for a 2x2 layout) -- `cex_scale` was already computed above (see
+    # the note there), before `layout_widths`/`layout_heights` were built; reapply it now that `layout()`
+    # has overwritten `par("cex")` with its own guess.
+    if (cex_scale != 1) par(cex=cex_scale)
+
     par(mar=rep(0.5, times=4)) # distance between sub-figures [rows]
 	if (znames_method == "text" && is.character(znames_pos) && grepl("top", znames_pos)) { # increase vertical distance between sub figures
         par(mar=c(0.5, 0.5, 1.66, 0.5))
@@ -1822,7 +1852,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
                     #my_mapAxis(side=2, lwd=0, lwd.ticks=lwd.ticks, las=2, cex.axis=cex.axis)
                     my_mapAxis(side=2, lwd=0, lwd.ticks=0, las=2, cex.axis=cex.axis)
                 }
-                mtext(ylab, side=2, line=3, cex=1)
+                mtext(ylab, side=2, line=3, cex=cex.axis*cex_scale) # mtext()'s own `cex=` sets the actual rendered size directly (confirmed: it does NOT multiply `par("cex")` the way e.g. `strwidth()`/`axis(cex.axis=)` do) -- scale it explicitly here instead, same `line=` as before (mtext's line spacing already follows its own `cex=`, no separate adjustment needed). Multiplied by `cex.axis` (not just `cex_scale` alone) to match the tick labels' own effective size (`cex.axis` param x `par("cex")`=`cex_scale`) -- otherwise the axis title words render smaller than the tick numbers next to them.
                 #mtext(ylab, side=2, line=4, cex=1)
                 #mtext(ylab, side=2, line=5, cex=1)
             } else { # just ticks
@@ -1849,7 +1879,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
                     my_mapAxis(side=1, lwd=0, lwd.ticks=lwd.ticks, cex.axis=cex.axis)
                 }
                 #mtext(xlab, side=1, line=3, cex=1)
-                mtext(xlab, side=1, line=2.5, cex=1)
+                mtext(xlab, side=1, line=2.5, cex=cex.axis*cex_scale) # see the `ylab` mtext() above
             } else { # just ticks
                 if (proj == "") {
                     graphics::axis(1, at=x_at, labels=F, lwd=0, lwd.ticks=lwd.ticks)
@@ -2401,7 +2431,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
                                 at=colorbar_at,
                                 labels=axis.labels,
                                 lwd=0, lwd.ticks=lwd.ticks,
-                                cex.axis=colorbar.cex),
+                                cex.axis=colorbar.cex), # *not* `colorbar.cex*cex_scale`: `axis()` (unlike `mtext()`) already multiplies `cex.axis` by the active `par("cex")`, which is `cex_scale` (set once after layout() above) -- multiplying it in here too double-applied `cex_scale` (as `cex_scale^2`), making these labels balloon on a large device
                            axis.args)
             if (!is.null(axis.args)) {
                 if (verbose) message("do.call(\"axis\", axis.args) ...")
@@ -2413,7 +2443,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
             #     lwd=0, lwd.ticks=lwd.ticks, cex.axis=1.5)
             legend.args <- list(text=as.expression(zlab),
                                 side=ifelse(horizontal, 1, 4),
-                                line=legend.line, cex=legend.cex)
+                                line=legend.line, cex=legend.cex*cex_scale) # `fields::image.plot()` draws this via its own internal `mtext()`, same `cex=` behavior as the xlab/ylab mtext() calls above -- pre-scale here since there's no `par("cex")` to rely on from outside
             #mtext(side=4, line=legend.line, text=zlab, cex=cex.axis)
             if (!is.null(legend.args)) {
                 if (verbose) message("do.call(mtext, legend.args) ...")
