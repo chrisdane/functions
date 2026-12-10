@@ -2953,20 +2953,34 @@ my_maxempty <- function(x_all, y_all, method="adagio::maxempty", n_interp=0) {
     # run method
     message("myfunctions.r:my_maxempty(): get automatic legend position at largest empty area with `method` = ",
             method, "() for ", length(x_all), " (x,y)-points ... ")
+    # `legend()`'s default anchor (xjust=0, yjust=1) treats the returned point as the box's own left edge
+    # and *top* edge, extending right/down from there -- "top" and "left" in screen terms, which is the
+    # *smaller* raw axis value on a reversed axis (e.g. a depth profile, shallow at the top: `usr[3] >
+    # usr[4]`) but the *larger* one on a normal axis. Get this backwards (as both branches below used to,
+    # unconditionally) and the box anchors at what is actually its *bottom*/*right* edge on a reversed
+    # axis, then grows further past the plot's own range instead of into the empty area found for it
+    usr <- par("usr")
+    y_reversed <- usr[3] > usr[4]
+    x_reversed <- usr[1] > usr[2]
+
     if (method == "Hmisc::largest.empty") { # adagio::maxempty works better
         if (!suppressPackageStartupMessages(require(Hmisc))) stop("could not load Hmisc package")
         method <- "area" # "exhaustive" "area" "maxdim"
         tmp <- Hmisc::largest.empty(x=x_all, y=y_all, method=method)
         #rect(tmp$rect$x[1], tmp$rect$y[1], tmp$rect$x[2], tmp$rect$y[3])
-        pos <- c(x=min(tmp$rect$x), y=max(tmp$rect$y)) # topleft corner of Hmisc result
+        pos <- c(x=if (x_reversed) max(tmp$rect$x) else min(tmp$rect$x),
+                 y=if (y_reversed) min(tmp$rect$y) else max(tmp$rect$y)) # topleft corner of Hmisc result
 
     } else if (method == "adagio::maxempty") { # works better than Hmisc::largest.empty
         if (!suppressPackageStartupMessages(require(adagio))) stop("could not load adagio package")
         if (is.null(dev.list())) stop("there is no open plot device. cannot run adagio::maxempty ...")
-        tmp <- adagio::maxempty(x=x_all, y=y_all, ax=par("usr")[1:2], ay=par("usr")[3:4])
+        tmp <- adagio::maxempty(x=x_all, y=y_all, ax=sort(usr[1:2]), ay=sort(usr[3:4])) # `adagio::maxempty`
+            # itself always wants its `ax`/`ay` search bounds ascending, regardless of which way the actual
+            # axis runs -- `tmp$rect` comes back as c(xmin, ymin, xmax, ymax) in that same ascending sense
         message("adagio solution: ", paste(unname(tmp$rect), collapse=", "))
         #rect(tmp$rect[1], tmp$rect[2], tmp$rect[3], tmp$rect[4])
-        pos <- c(x=tmp$rect[1], y=tmp$rect[4]) # topleft corner if x- and y-coords are both increasing (default)
+        pos <- c(x=if (x_reversed) tmp$rect[3] else tmp$rect[1],
+                 y=if (y_reversed) tmp$rect[2] else tmp$rect[4]) # topleft corner in screen terms
 
     } # which method
 
