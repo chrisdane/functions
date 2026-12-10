@@ -3,7 +3,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
                            individual_zlim=F,
                            horizontal=F, top_bottom=F, add_title=T,
                            xlab="xaxis", ylab="yaxis", zlab="Variable [unit]",
-                           cex.axis=1.25,
+                           cex.axis=1.25, cex.lab=1, # cex.lab: of xlab and ylab
                            bgcol="white", NAcol="gray",
                            useRaster=NULL,
                            poly_border_col=NA,
