@@ -16,12 +16,17 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
                            quiver_scale=0.05, quiver_angle=20, quiver_length=0.05,
                            quiver_col="black", quiver_lty=1, quiver_lwd=0.5,
                            quiver_legend=NULL,
+                           line_col=NULL, line_lty=NULL, line_lwd=NULL, line_labels=NULL, line_legend_pos="my_maxempty", # `z` omitted (line-panel mode) only -- see its header note
                            plot_type="active", plotname="testplot",
                            #cm_bottom=2, cm_left=2.5, cm_top=1, cm_right=4,
                            cm_bottom=1.5, cm_left=2, cm_top=0.25, cm_right=3.75,
                            colorbar_width_cm=0.45, colorbar_dist_cm=0.2,
                            width_png=2000, height_png=1666, res=300,
-                           width_pdf=7, height_pdf=7,
+                           contour_width=10*300, contour_height=6*300, # px @ `res`; per-column/per-row unit
+                               # for a z-mode "png"/"pdf" device this function opens itself (n x m scaled,
+                               # same formula as `cex_scale`'s own device-vs-grid reasoning above expects) --
+                               # irrelevant for "active" (the caller already opened its own device)
+                           mgp=c(1.35, 0.5, 0), tcl=-0.3, # applied via `par()` once the device is open/confirmed, whichever of the 3 `plot_type`s got there
                            axis.args=NULL,
                            znames_method="text", znames_pos="topleft", znames_cex=1.25,
                            legend.args=NULL, legend.line=3.5, legend.cex=1.25, # matches `cex.axis`'s own default -- 0.85 rendered the colorbar's zlab noticeably smaller than xlab/ylab
@@ -51,42 +56,65 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
         }
     }
 
+    # `z` omitted (and not the demo case above): 1 *line* panel per entry of x/y instead of 1 image/contour
+    # panel -- each x[[i]]/y[[i]] is either a plain vector (1 line in that panel) or itself a list of
+    # vectors (several overlaid lines, e.g. model + several obs datasets). Styled via `line_col`/
+    # `line_lty`/`line_lwd`/`line_labels`, each (if given) a list of length nz, 1 entry per panel, itself a
+    # vector with 1 value per line in that panel (recycled if shorter). `names(x)` (or `znames_labels` via
+    # `...`, same as z-mode) gives each panel's own title. Entirely handled by its own, separate branch
+    # right after the n/m/layout setup below (see `line_mode`) -- none of this file's z/image/contour/
+    # colorbar logic (everything past that branch) is reached in this mode.
+    line_mode <- missing(z) && !missing(x) && !missing(y)
+
     # necessary input; in contrast to the demo case above
     if (!missing(x)) {
         if (missing(y)) stop("y is missing")
-        if (missing(z)) stop("z is missing")
+        if (!line_mode && missing(z)) stop("z is missing")
         if (length(x) == 0) stop("x is of length 0")
     }
     if (!missing(y)) {
         if (missing(x)) stop("x is missing")
-        if (missing(z)) stop("z is missing")
+        if (!line_mode && missing(z)) stop("z is missing")
         if (length(y) == 0) stop("y is of length 0")
     }
-    if (!missing(z)) {
+    if (!line_mode && !missing(z)) {
         if (missing(x)) stop("x is missing")
         if (missing(y)) stop("y is missing")
         if (length(z) == 0) stop("z is of length 0")
     }
-    if (!is.list(z)) z <- list(z)
-    if (!is.list(x)) {
-        xl <- vector("list", length=length(z))
-        for (i in seq_along(z)) xl[[i]] <- x
-        x <- xl; rm(xl)
+    if (line_mode) {
+        if (!is.list(x)) stop("line_mode (`z` omitted): x must be a list, 1 entry per panel")
+        if (!is.list(y)) stop("line_mode (`z` omitted): y must be a list, 1 entry per panel")
+        if (length(x) != length(y)) stop("line_mode (`z` omitted): x and y must have same length (1 per panel)")
+        as_lines <- function(v) if (is.null(v) || is.list(v)) v else list(v) # normalize: NULL (empty panel)
+            # stays NULL, a plain vector becomes its 1-line list, an already-list (several lines) is kept as is
+        x <- lapply(x, as_lines); y <- lapply(y, as_lines)
+        for (i in seq_along(x)) {
+            if (is.null(x[[i]]) || is.null(y[[i]])) next
+            if (length(x[[i]]) != length(y[[i]])) stop("line_mode (`z` omitted): panel ", i, " has a different number of x and y lines")
+        }
+    } else {
+        if (!is.list(z)) z <- list(z)
+        if (!is.list(x)) {
+            xl <- vector("list", length=length(z))
+            for (i in seq_along(z)) xl[[i]] <- x
+            x <- xl; rm(xl)
+        }
+        if (!is.list(y)) {
+            yl <- vector("list", length=length(z))
+            for (i in seq_along(z)) yl[[i]] <- y
+            y <- yl; rm(yl)
+        }
+        if (length(x) != length(z)) stop("x and z must have same length")
+        if (length(y) != length(z)) stop("y and z must have same length")
     }
-    if (!is.list(y)) {
-        yl <- vector("list", length=length(z))
-        for (i in seq_along(z)) yl[[i]] <- y
-        y <- yl; rm(yl)
-    }
-    if (length(x) != length(z)) stop("x and z must have same length")
-    if (length(y) != length(z)) stop("y and z must have same length")
 
     # capture additional arguments (aka ellipsis, dots, ...)
     dot_list <- list(...) # todo: use base::chkDots(...)?
     ndots <- length(dot_list)
     dot_names <- names(dot_list)
-    if (verbose && ndots > 0) {
-        message("dots:")
+    if (ndots > 0) {
+        message("provided dots `...`:")
         for (i in 1:length(dot_list)) {
             message("*******************\ndots[[", i, "]]: ", dot_names[i])
             cat(capture.output(str(dot_list[[i]])), sep="\n")
@@ -94,7 +122,7 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     }
 
     # get nrow and ncol: `grDevices::n2mfrow(nplots)`
-    nz <- length(z)
+    nz <- if (line_mode) length(x) else length(z)
     if (is.null(n) || is.null(m)) { # default
         if (is.null(n) && is.null(m)) {
             nm <- grDevices::n2mfrow(nz)
@@ -148,16 +176,56 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     # onto an existing, already-open device (`plot_type`="active", the normal case when called from
     # plot.r): a demo/standalone call that opens its own fixed-size device later already gets one sized
     # for its own n x m, needing no extra scaling.
-    cex_scale <- 1
-    if (identical(plot_type, "active") && !is.null(grDevices::dev.list())) {
-        din <- grDevices::dev.size("in")
+    # investigated systematically (1,...,6 x 1,...,6) in ~/scripts/r/image.plot.nxm_test.r using `dry`=T:
+    # device size alone (the `dev_scale` below, the only term before this change) tracks panel density
+    # correctly *only* for a caller that resizes its device along with n x m (plot.r's explicit-n/m branch,
+    # e.g. a depths-rows map grid) -- there, bigger n/m already means a bigger device, so `dev_scale` grows.
+    # But plot.r's *other* branch (no explicit `m`, e.g. any plot without a depths/area row structure) opens
+    # a *fixed*-size device and leaves image.plot.nxm()'s own internal `n2mfrow(nz)` to decide n x m freely
+    # within it -- there `dev_scale` never moves (the device didn't grow), yet each panel still shrinks as
+    # nz grows, so font/colorbar must grow with the n x m grid itself too, not just with the device. Also
+    # clamped at both ends (`cex_scale_min`/`max` below) so neither a pathologically flat (1 x 6) nor a huge
+    # (6 x 6 within a giant device) grid pushes font/colorbar size outside a still-reasonable-looking range.
+    cex_scale_min <- 1; cex_scale_max <- 3
+    cex_scale <- cex_scale_min
+    # "active": the caller already opened its device, so this is simply its real size. "png"/"pdf": no
+    # device exists yet at this point (opened further below, once this whole cex/cm/colorbar-width block is
+    # done) -- but it's about to be opened at exactly this size (the same formula reused as-is there), so use
+    # that instead of querying a literal device
+    din <- if (identical(plot_type, "active")) {
+        if (!is.null(grDevices::dev.list())) grDevices::dev.size("in")
+    } else if (plot_type == "png" || plot_type == "pdf") {
+        # line_mode's own real device (opened further below, same formula) has no `2*` width factor -- that
+        # one is z-mode's own lon-lat-map aspect assumption, not relevant to a line/profile panel
+        width_fac <- if (line_mode) 1 else 2
+        c(width_fac*contour_height*m + 0.15*contour_width, contour_height*n + 0.15*contour_height)/res
+    }
+    if (!is.null(din)) {
         ref_in <- c(width_png, height_png)/res # this function's own single-image default size, what the cex/cm defaults were tuned for
-        cex_scale <- max(1, sqrt(min(din[1]/ref_in[1], din[2]/ref_in[2]))) # sqrt-dampened; never shrink below the tuning, only grow for bigger devices
+        dev_scale <- sqrt(min(din[1]/ref_in[1], din[2]/ref_in[2])) # sqrt-dampened; device-size-driven growth
+        grid_scale <- sqrt(max(n, m)) # sqrt-dampened; panel-density-driven growth, anchored at 1 x 1 = 1
+        cex_scale <- min(cex_scale_max, max(cex_scale_min, dev_scale, grid_scale))
+        # `grid_scale` above assumes the device grew to match panel density, true for plot.r's explicit-n/m
+        # branch -- but a caller that opens a device sized for ~1 panel and leaves nz up to image.plot.nxm()'s
+        # own internal `n2mfrow()` (e.g. plot.r's own >2-dataset anomaly plot) can end up with panels so much
+        # smaller than the device-size-only case that `grid_scale` alone inflates mar/title text past what that
+        # tiny panel can still hold, crashing `plot.new()` ("figure margins too large"). Cap `cex_scale` so the
+        # worst-case per-panel margin (title row + 3 plain sides, in lines, converted to inches at the assumed
+        # 12pt base font) never eats more than half of that panel's own (approximate, pre-cm-margin) height/width
+        max_mar_lines <- 1.66 + 0.5 # title row (if drawn) + 1 plain side, the largest margin any panel gets
+        line_in <- 12/72 # assumed base pointsize, same assumption `image.plot.nxm_test.r` uses
+        panel_in <- min(din[1]/m, din[2]/n)
+        fit_cap <- panel_in/2/(max_mar_lines*line_in)
+        cex_scale <- min(cex_scale, max(cex_scale_min, fit_cap))
         cm_left <- cm_left*cex_scale; cm_right <- cm_right*cex_scale; cm_top <- cm_top*cex_scale; cm_bottom <- cm_bottom*cex_scale
         # colorbar width/gap are also fixed-cm, same reasoning as cm_left/right/top/bottom above -- without
         # this, the bar stayed pinned at its unscaled cm width while `cm_right` (the column it lives in)
         # grew around it, so on a big device the bar rendered as a thin sliver lost in now-oversized margins
         colorbar_width_cm <- colorbar_width_cm*cex_scale; colorbar_dist_cm <- colorbar_dist_cm*cex_scale
+        # absolute floor/ceiling on the colorbar itself too -- `cex_scale`'s own clamp above already keeps
+        # this close, but pins it explicitly so a future change to the `cex_scale` formula can't silently
+        # make the bar unreadably thin or comically fat again
+        colorbar_width_cm <- min(1.2, max(0.45, colorbar_width_cm))
     }
 
     ## construct layout mat based on n x m; nrow x ncol
@@ -271,11 +339,182 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     return_list$left_axis_inds <- left_axis_inds
     return_list$bottom_axis_inds <- bottom_axis_inds
     return_list$title_inds <- title_inds
+    # diagnostics for `dry`=T callers investigating the font/colorbar scaling (e.g. `image.plot.nxm_test.r`)
+    # -- already computed above, just not returned before now
+    return_list$cex_scale <- cex_scale
+    return_list$cm_left <- cm_left; return_list$cm_right <- cm_right
+    return_list$cm_top <- cm_top; return_list$cm_bottom <- cm_bottom
+    return_list$colorbar_width_cm <- colorbar_width_cm
+    return_list$colorbar_dist_cm <- colorbar_dist_cm
     if (dry) {
         return(return_list)
     } else {
         if (verbose) message("`dry`=F --> run function with `dry`=T do stop here and return nrow and ncol")
     }
+
+    # line_mode (`z` omitted): entirely separate, self-contained drawing branch -- reuses only the generic
+    # n x m layout geometry built above (`layout_mat2`/`layout_widths`/`layout_heights`/`cex_scale`/
+    # `left_axis_inds`/`bottom_axis_inds`), then returns; none of the z/image/contour/colorbar code below
+    # (the rest of this file) is reached in this mode
+    if (line_mode) {
+        # same 3 `plot_type`s and the same n x m device-sizing idea as z-mode's own open-device block further
+        # below ("png"/"pdf": this function opens *and* sizes its own device, scaled to the actual n x m grid
+        # -- the single source of truth for that sizing; "active": draw onto whatever device the caller
+        # already has open, same size used for `cex_scale` above). No `2*` width factor here (that one's
+        # z-mode's own lon-lat-map aspect assumption, not relevant to a line/profile panel)
+        if (plot_type == "active") {
+            if (is.null(grDevices::dev.list())) grDevices::dev.new(family=family)
+        } else if (plot_type == "png" || plot_type == "pdf") {
+            width <- contour_height*m + 0.15*contour_width
+            height <- contour_height*n + 0.15*contour_height
+            if (plot_type == "png") {
+                grDevices::png(plotname, width=width, height=height, res=res, family=family)
+            } else if (plot_type == "pdf") {
+                grDevices::cairo_pdf(plotname, width=width/res, height=height/res, family=family)
+            }
+        } else {
+            stop("`plot_type` must be \"active\", \"png\" or \"pdf\", got \"", plot_type, "\"")
+        }
+        par(mgp=mgp, tcl=tcl) # whichever of the 3 branches above got the device open/confirmed
+        layout(layout_mat2, widths=layout_widths, heights=layout_heights)
+        if (cex_scale != 1) par(cex=cex_scale)
+
+        # NOTE: this used to also multiply every cex below by its own `legend_cex_scale <- 1/sqrt(max(1,
+        # max(n, m)))` -- since `text()`/`axis(cex.axis=)`/`legend(cex=)` already implicitly multiply by the
+        # active `par("cex")` (`cex_scale`, just set above), and `cex_scale` is itself commonly dominated by
+        # `max(n, m)` via its own `grid_scale` term (see `cex_scale`'s computation above), that 2nd factor
+        # very nearly canceled `cex_scale` back out for any grid where `grid_scale` dominates -- a dense n x m
+        # grid's axis/tick/legend text stayed pinned near the small, single-panel baseline size regardless of
+        # how much bigger the actual device/grid got, unlike z-mode just below (whose own `text()`/`axis()`/
+        # `mtext()` calls rely on `cex_scale` alone, with no such 2nd factor, and so scale correctly). Removed;
+        # `fit_legend_cex()` further below already independently shrinks a too-wide legend box to fit its
+        # panel, which is the only genuine per-panel overflow case here.
+        znames_labels <- if (any(dot_names == "znames_labels")) dot_list[["znames_labels"]] else names(x) # per-panel title
+
+        # same as z-mode's own `par(mar=...)` just above its own per-panel loop: a title drawn *above* the
+        # panel (not inside it, see below) needs extra top margin reserved for it, same place z-mode makes
+        # that room for its own `znames_method`="text" (the default there too)
+        par(mar=if (!is.null(znames_labels) && any(nzchar(znames_labels))) c(0.5, 0.5, 1.1, 0.5) else rep(0.5, times=4))
+
+        # panel i's own line_col/line_lty/line_lwd/line_labels, recycled/defaulted to `nlines` (that panel's
+        # own number of overlaid lines) -- `v[[i]]` on a NULL `v` (no override given) returns NULL, so this
+        # also covers the "no override at all" case
+        recycle_to <- function(v, nlines, default) if (is.null(v)) rep(default, nlines) else rep(v, length.out=nlines)
+
+        # 1 shared xlim/ylim (hence 1 shared set of default tick marks, from the same `pretty()` call)
+        # across every panel -- an unscaled, per-panel range would otherwise put a different-looking axis
+        # on each panel, defeating the point of comparing them side by side; `xlim`/`ylim` in `...` still
+        # override this, same convention as the rest of image.plot.nxm (e.g. z-mode's shared `zlim`)
+        xr <- if (any(dot_names == "xlim")) dot_list[["xlim"]] else range(unlist(x), finite=T)
+        yr <- if (any(dot_names == "ylim")) dot_list[["ylim"]] else range(unlist(y), finite=T) # e.g. a depth
+            # profile (value on x, depth on y) wants `ylim=rev(range(...))` (shallow at top) -- the caller's
+            # job to reverse, same as this file's own z-mode already does for `is_depth_y`
+
+        for (i in seq_len(nplots)) {
+            if (i > nz || is.null(x[[i]])) { # nothing to draw -- keep the layout slot empty
+                graphics::plot.new()
+                next
+            }
+            xi <- x[[i]]; yi <- y[[i]]
+            nlines <- length(xi)
+            coli <- recycle_to(line_col[[i]], nlines, "black")
+            ltyi <- recycle_to(line_lty[[i]], nlines, 1)
+            # scaled by `cex_scale` (same grid/device-density factor the text/legend sizes already use,
+            # see its own note above) -- the base `lwd` values (e.g. this namelist's model=2/obs=1) were
+            # tuned for a single, small panel; left unscaled, they render as near-invisible hairlines once
+            # the device grows to fit a dense n x m grid
+            lwdi <- recycle_to(line_lwd[[i]], nlines, 1)*cex_scale
+            labi <- if (!is.null(line_labels)) recycle_to(line_labels[[i]], nlines, "") else NULL
+
+            graphics::plot(0, type="n", xlim=xr, ylim=yr, axes=F, xlab=NA, ylab=NA)
+            graphics::box(lwd=lwd*cex_scale)
+            # tick labels and axis titles scale together: `axis()`'s `cex.axis=` is a *multiplier* on the
+            # active `par("cex")` (`cex_scale`, already set above), landing at the same effective size
+            # (cex.axis*cex_scale) as `mtext()`'s `cex=` below, which (per the z-mode note elsewhere in this
+            # file) sets the rendered size directly and does *not* also multiply `par("cex")` -- hence its
+            # own explicit `*cex_scale` -- without this, the tick numbers stayed at full, unscaled size while
+            # the title shrank with the grid, visibly mismatched
+            if (bottom_axis_inds[i]) {
+                graphics::axis(1, cex.axis=cex.axis, lwd=0, lwd.ticks=lwd.ticks)
+                graphics::mtext(xlab, side=1, line=1.5, cex=cex.axis*cex_scale)
+            } else {
+                graphics::axis(1, labels=F, lwd=0, lwd.ticks=lwd.ticks)
+            }
+            if (left_axis_inds[i]) {
+                graphics::axis(2, cex.axis=cex.axis, lwd=0, lwd.ticks=lwd.ticks, las=2)
+                # a km-scale depth axis ("0".."6") needs much less room than a m-scale one ("0".."6000") --
+                # bring the title in closer accordingly instead of always reserving space for the wider case
+                ylab_line <- if (grepl("\\[km\\]$", ylab)) 1.5 else 3
+                graphics::mtext(ylab, side=2, line=ylab_line, cex=cex.axis*cex_scale)
+            } else {
+                graphics::axis(2, labels=F, lwd=0, lwd.ticks=lwd.ticks)
+            }
+            graphics::abline(h=0, col="gray", lwd=0.5)
+            for (li in seq_len(nlines)) graphics::lines(xi[[li]], yi[[li]], col=coli[li], lty=ltyi[li], lwd=lwdi[li])
+            has_znames <- !is.null(znames_labels) && i <= length(znames_labels) && nzchar(znames_labels[i])
+            has_labi <- !is.null(labi) && any(nzchar(labi))
+            # the dataset-list legend's position defaults to the panel's own largest empty area (based on
+            # its actual line data), not a fixed corner -- same `my_maxempty()` already used as the default
+            # for plot.r's other line-plot legends, so a short profile doesn't force the legend to sit over
+            # a line just because that corner was hardcoded. `my_maxempty()` only returns 1 corner of the
+            # widest empty rectangle it found, with no guarantee that rectangle is *tall* enough for a
+            # multi-line legend box anchored there -- check that before trusting it (confirmed: it isn't,
+            # always, e.g. a rectangle found near the very bottom of a depth profile), and fall back rather
+            # than let the box run past the panel into the tick labels
+            labi_cex0 <- cex.axis*0.8
+            labi_pos <- if (identical(line_legend_pos, "my_maxempty") && has_labi) {
+                tryCatch({
+                    pos <- my_maxempty(xi, yi)
+                    r <- graphics::legend(pos, legend=labi, col=coli, lty=ltyi, lwd=lwdi, bty="n", cex=labi_cex0, plot=F)$rect
+                    usr <- graphics::par("usr")
+                    # `pos$y` is the box's top edge (my_maxempty() already returns the right corner for
+                    # either axis direction, see its own comment); the box's *other* edge extends toward
+                    # larger y on a reversed axis (e.g. depth, shallow at the top: `usr[3] > usr[4]`) and
+                    # toward smaller y otherwise -- same direction its corner-picking already assumes
+                    other_edge <- if (usr[3] > usr[4]) pos$y + abs(r$h) else pos$y - abs(r$h)
+                    if (min(pos$y, other_edge) < min(usr[3:4]) - 1e-6 || max(pos$y, other_edge) > max(usr[3:4]) + 1e-6) {
+                        stop("chosen spot (y=", round(pos$y, 3), ", h=", round(abs(r$h), 3), ") runs past the panel's own range")
+                    }
+                    pos
+                }, error=function(e) {
+                    message("`my_maxempty()` position unusable (", conditionMessage(e), ") --> legend at \"topright\"")
+                    "topright"
+                })
+            } else line_legend_pos
+            fit_legend_cex <- function(cex0, width_budget, ...) {
+                cex_fit <- cex0
+                for (k in seq_len(5)) { # legend width is close to linear in cex -- solve for the needed
+                    # ratio directly instead of a fixed per-step decay (e.g. *0.85), which needs many more
+                    # steps to reach a much-too-wide starting point and, combined with any fixed cex floor,
+                    # can stop shrinking long before the box actually fits
+                    r <- tryCatch(do.call(graphics::legend, list(..., plot=F, cex=cex_fit))$rect, error=function(e) NULL)
+                    if (is.null(r) || r$w <= width_budget || cex_fit <= 0.6) break
+                    cex_fit <- max(0.6, cex_fit*width_budget/r$w*0.97) # 0.97: safety margin for the small remaining nonlinearity
+                }
+                cex_fit
+            }
+            panel_w <- diff(graphics::par("usr")[1:2])
+            if (has_znames) {
+                # above the panel, like z-mode's own default `znames_method`="text" (not a `legend()` box
+                # sitting inside the plot, which is what this used to do and the dataset-list legend below
+                # still does) -- same positioning formula, and the extra top margin for it is reserved once,
+                # above, outside this per-panel loop
+                lepos <- c(graphics::par("usr")[1], graphics::par("usr")[4] + graphics::strheight("."))
+                graphics::text(lepos[1], lepos[2], xpd=T, labels=znames_labels[i], pos=4, cex=znames_cex)
+            }
+            if (has_labi) {
+                cex_fit <- fit_legend_cex(labi_cex0, panel_w, x=labi_pos, legend=labi, col=coli, lty=ltyi, lwd=lwdi, bty="n")
+                graphics::legend(labi_pos, legend=labi, col=coli, lty=ltyi, lwd=lwdi, bty="n", cex=cex_fit)
+            }
+        } # for i
+        # same convention as z-mode's own device close further below: a caller that opened this device
+        # itself (`plot_type`="active") keeps it open and closes it in its own time; `plot_type`="png"/"pdf"
+        # (this function opened it, just above) closes (and, via `my_dev.off()` if available, crops/embeds) it
+        if (plot_type != "active") {
+            if (exists("my_dev.off", mode="function")) my_dev.off(plotname) else grDevices::dev.off()
+        }
+        return(invisible(NULL))
+    } # if (line_mode)
 
     # further checks
     if (is.null(colorbar.cex)) colorbar.cex <- 1.25
@@ -942,27 +1181,24 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     ## Open new or use already open plot device
     if (verbose) message("plot_type = ", plot_type)
     if (plot_type == "active") {
-        if (is.null(dev.list())) { # open new interactive device if none is open
-            dev.new(family=family)
-        } else { # use already open device
-            # nothing to do
+        if (is.null(dev.list())) dev.new(family=family) # open new interactive device if none is open; else use the already-open one
+    } else if (plot_type == "png" || plot_type == "pdf") {
+        # n x m scaled the same way `cex_scale` above already assumes a caller-opened "active" device would
+        # be: each panel a lon-lat-map-shaped (~2:1) `contour_height` unit tall/`2*contour_height` wide, plus
+        # a fixed chrome overhead (left y-axis label, bottom x-axis label, the 1 shared colorbar) that does
+        # NOT grow with the grid -- without it, a small grid (e.g. 3 cols x 6 rows) comes out far narrower
+        # than its panels need, since the per-panel budget alone isn't enough to also fit that chrome
+        width <- 2*contour_height*m + 0.15*contour_width
+        height <- contour_height*n + 0.15*contour_height
+        if (plot_type == "png") {
+            grDevices::png(plotname, width=width, height=height, res=res, family=family)
+        } else if (plot_type == "pdf") {
+            grDevices::cairo_pdf(plotname, width=width/res, height=height/res, family=family)
         }
-    } else if (plot_type == "png") {
-        stop("update")
-        if (n < m) {
-            width_png <- 2*width_png
-        }
-        png(plotname,
-            width=width_png, height=height_png, res=res, family=family)
-
-    } else if (plot_type == "pdf") {
-        stop("update")
-        if (m > n) {
-            stop("neeeed")
-        }
-        pdf(plotname,
-            width=width_pdf, height=height_pdf, family=family)
+    } else {
+        stop("`plot_type` must be \"active\", \"png\" or \"pdf\", got \"", plot_type, "\"")
     }
+    par(mgp=mgp, tcl=tcl) # whichever of the 3 branches above got the device open/confirmed
     cur_dev_type <- names(dev.cur())
     if (verbose) message("type of active device: ", cur_dev_type)
 
@@ -2459,7 +2695,12 @@ image.plot.nxm <- function(x, y, z, n=NULL, m=NULL, dry=F,
     ## Save plot
     if (plot_type != "active") {
         if (verbose) message("save ", plotname, " ...")
-        dev.off()
+        # `my_dev.off()` (myfunctions.r) also embeds fonts (pdf) and crops whitespace (mogrify -trim, png) --
+        # use it when available (the normal case: plot.r always sources myfunctions.r before this file), a
+        # plain `dev.off()` otherwise so this function still works with only itself sourced. Either way, a
+        # caller that opened this device itself (`plot_type`="png"/"pdf") must NOT also call `my_dev.off()`/
+        # `dev.off()` again afterwards -- the device is already closed by the time this function returns
+        if (exists("my_dev.off", mode="function")) my_dev.off(plotname) else dev.off()
     }
 
     return(return_list)

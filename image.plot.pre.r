@@ -245,6 +245,20 @@ image.plot.pre <- function(zlim=NULL,
         } # if axis.zoom
 
     } # is zlevels are given by user or not
+
+    # ensure `center_around` is itself an actual break, not just whichever existing level happens to be
+    # nearest it -- without this, the anom-colorbar split below (`centerind <- which(abs(zlevels -
+    # center_around) == min(...))`) silently picks whatever break is closest, which can be arbitrarily far
+    # from the requested `center_around` whenever the auto-built `zlevels` (pretty/exact/exp, or the
+    # zoomed/padded breaks just above) don't happen to include one near it -- e.g. a zoomed colorbar whose
+    # padding region outside the zoom window has only 1-2 coarse breaks spanning a wide range, so a
+    # `center_around` that falls in that padding resolves to the same index it would for the default 0
+    if (anom_colorbar && center_around > zlim[1] && center_around < zlim[2] &&
+        !any(abs(zlevels - center_around) < .Machine$double.eps^0.5*max(1, abs(center_around)))) {
+        zlevels <- sort(c(zlevels, center_around))
+        if (verbose) cat("inserted `center_around` =", center_around, "as its own zlevel\n")
+    }
+
     if (verbose) cat("final zlevels <- c(", paste(zlevels, collapse=","),
                      ") # n = ", length(zlevels), "\n", sep="")
 
